@@ -55,7 +55,9 @@ case "$(uname -s)" in
             echo "工具链: 未找到 clang，回退 gcc（与 jellyfin 官方不一致，仅作兜底）"
         fi
         # 单文件 exe：把 libc++ / libgcc / winpthread 全静态链进来。
-        STATIC_FLAGS="--enable-static --disable-shared --extra-ldflags=-static"
+        # 带上 C++ 运行时：x265 / lame 是 C++ 库，FFmpeg 的 pkg-config 探测
+        # 用 $CC 真编真链，缺 libc++ 就会被判成依赖不足而静默禁用编码器。
+        STATIC_FLAGS="--enable-static --disable-shared --extra-ldflags=-static -lc++ -lc++abi"
         # ⚠️ 必须带 --static：MSYS2 的 x264 同时有 .dll.a（动态导入库）和 .a。
         # 不带这个参数时 pkg-config 给出 -lx264 指向导入库，配上上面的 -static
         # 链接探测就会失败，configure 报 "ERROR: x264 not found using pkg-config"。
