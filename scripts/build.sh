@@ -71,7 +71,15 @@ case "$(uname -s)" in
         # 不带这个参数时 pkg-config 给出 -lx264 指向导入库，配上上面的 -static
         # 链接探测就会失败，configure 报 "ERROR: x264 not found using pkg-config"。
         # 上游的 msys2/build.sh 用的就是这一行。
-        PKGCONFIG_FLAGS="--pkg-config-flags=--static"
+        #
+        # 再加上 -lc++/-lc++abi：x265 与 lame 是 C++ 库，FFmpeg 对它们做的是
+        # 「按 pkg-config 给的参数真编真链」的探测，链不上 libc++ 就会判成
+        # 依赖不足并静默禁用编码器（实测：包已装好、pkg-config 能查到
+        # 4.3/4.0，configure 仍报 WARNING: Disabled libx265_encoder）。
+        # 曾试过 --extra-ldflags=-lc++（configure 报 Unknown option）与
+        # --extra-libs=-lc++（只影响最终链接，探测阶段仍失败），都不行；
+        # 只有并进 pkg-config-flags 才作用在探测命令上。
+        PKGCONFIG_FLAGS="--pkg-config-flags=--static --pkg-config-flags=-lc++ --pkg-config-flags=-lc++abi"
         ;;
     Linux)
         echo "工具链: gcc ($(cc --version | head -1))"
