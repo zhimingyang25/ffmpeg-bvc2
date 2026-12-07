@@ -83,6 +83,29 @@ if pkg_exists x264; then
 else
     echo "libx264: 未找到（转码将只有硬件编码器可用）"
 fi
+
+# HEVC 软编：短剧库合并下载合集时，若多数分集是 HEVC 就需要 libx265 把少数集转过去。
+# 没有它，「整剧合并」在这类片源上会直接报错拒绝，而不是降级。
+X265_FLAGS=""
+X265_ENCODERS=""
+if pkg_exists x265; then
+    X265_FLAGS="--enable-libx265"
+    X265_ENCODERS=",libx265"
+    echo "libx265: $(pkg-config --modversion x265)"
+else
+    echo "libx265: 未找到（HEVC 片源的整剧合并将不可用）"
+fi
+
+# MP3 音轨：合并时若多数音轨是 mp3，需要用 libmp3lame 转码对齐。
+MP3LAME_FLAGS=""
+MP3LAME_ENCODERS=""
+if pkg_exists lame; then
+    MP3LAME_FLAGS="--enable-libmp3lame"
+    MP3LAME_ENCODERS=",libmp3lame"
+    echo "libmp3lame: $(pkg-config --modversion lame)"
+else
+    echo "libmp3lame: 未找到（mp3 音轨的合并将不可用）"
+fi
 # 硬件编码器是这次自建的主要动机之一：librempeg 的预编译件只有 libx264 软编，
 # 1080p 转码约 0.5x 实时（一集 106 秒要等 55 秒）。开 NVENC 后同一台机器约 11x。
 NVENC_FLAGS=""
@@ -197,7 +220,7 @@ fi
     $NVENC_FLAGS \
     $SUB_FLAGS \
     --enable-decoder=bvc2,vvc,h264,hevc,aac,flac,mp3,ac3,eac3,opus,vorbis,pcm_s16le \
-    --enable-encoder=aac${X264_ENCODERS}${NVENC_ENCODERS} \
+    --enable-encoder=aac${X264_ENCODERS}${X265_ENCODERS}${MP3LAME_ENCODERS}${NVENC_ENCODERS} \
     --enable-demuxer=mov,mpegts,hls,matroska,mp3,wav,flac,ogg \
     --enable-muxer=mp4,mpegts,hls,matroska,null,mp3,wav \
     --enable-protocol=file,http,https,tcp,tls,crypto,pipe \
@@ -230,6 +253,23 @@ echo "=== 产物能力检查 ==="
     echo "错误: 产物没有任何可用的视频编码器" >&2
     exit 1
 }
+
+# 合并路径依赖：探测到依赖时必须真的有对应编码器，否则「依赖齐了但没编进去」
+# 会以「合并失败」的形式在运行时暴露，比构建失败难查得多。
+if [ -n "$X265_ENCODERS" ]; then
+    "$DEST/bin/ffmpeg" -hide_banner -encoders | grep -qw libx265 || {
+        echo "错误: x265 依赖齐全但产物缺少 libx265 编码器" >&2
+        exit 1
+    }
+    echo "合并支持: libx265 已就位"
+fi
+if [ -n "$MP3LAME_ENCODERS" ]; then
+    "$DEST/bin/ffmpeg" -hide_banner -encoders | grep -qw libmp3lame || {
+        echo "错误: lame 依赖齐全但产物缺少 libmp3lame 编码器" >&2
+        exit 1
+    }
+    echo "合并支持: libmp3lame 已就位"
+fi
 
 # 字幕：依赖齐备时必须真的有滤镜；缺依赖时允许没有，但要如实标注，
 # 避免「以为编进去了其实没有」。
