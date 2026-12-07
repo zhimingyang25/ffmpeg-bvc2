@@ -46,7 +46,6 @@ esac
 CC_FLAGS=""
 STATIC_FLAGS="--enable-static --disable-shared"
 PKGCONFIG_FLAGS=""
-EXTRA_LIBS_STATIC=""
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
         if command -v clang >/dev/null 2>&1; then
@@ -57,29 +56,24 @@ case "$(uname -s)" in
         fi
         # 单文件 exe：把 libc++ / libgcc / winpthread 全静态链进来。
         STATIC_FLAGS="--enable-static --disable-shared --extra-ldflags=-static"
-        # x265 / lame 是 C++ 库：FFmpeg 的 require_pkg_config 用 $CC 做真编真链
-        # 探测，链接阶段缺 libc++ 会被判成依赖不足并静默禁用编码器
-        # （实测：包已装、pkg-config 能查到 4.3/4.0，configure 最后却
+        # x265 / lame 是 C++ 库。FFmpeg 对它们做的是「按 pkg-config 给的参数
+        # 真编真链」的探测，链不上 libc++ 就判成依赖不足并**静默禁用编码器**
+        # （实测：包已装好、pkg-config 能查到 4.3/4.0，configure 末尾仍报
         #  WARNING: Disabled libx265_encoder）。
-        # 注意必须用 --extra-libs 且**每个库单独一个选项**：
-        # configure 把 --extra-ldflags 当一个整体解析，写成
-        # "--extra-ldflags=-static -lc++" 会报 Unknown option "-lc++"；
-        # --extra-libs 同理不允许空格，但 add_ldflags 是累加的，
-        # 重复给两次即可。
-        EXTRA_LIBS_STATIC="--extra-libs=-lc++ --extra-libs=-lc++abi"
+        #
+        # 排除过的写法，供以后参考：
+        #   --extra-ldflags=-static -lc++   -> configure 报 Unknown option
+        #   --extra-libs=-lc++              -> 只作用于最终链接，探测仍失败
+        #   --pkg-config-flags=-lc++        -> 参数传给 pkgconf 本身，报
+        #                                      "pkgconf: unknown option -- lc++abi"
+        # 正确做法是 EXTRA_LIBS 环境变量：FFmpeg 会把它附加到每次链接探测，
+        # 但不经过 pkgconf 解析。
+        export EXTRA_LIBS="-lc++ -lc++abi"
         # ⚠️ 必须带 --static：MSYS2 的 x264 同时有 .dll.a（动态导入库）和 .a。
         # 不带这个参数时 pkg-config 给出 -lx264 指向导入库，配上上面的 -static
         # 链接探测就会失败，configure 报 "ERROR: x264 not found using pkg-config"。
         # 上游的 msys2/build.sh 用的就是这一行。
-        #
-        # 再加上 -lc++/-lc++abi：x265 与 lame 是 C++ 库，FFmpeg 对它们做的是
-        # 「按 pkg-config 给的参数真编真链」的探测，链不上 libc++ 就会判成
-        # 依赖不足并静默禁用编码器（实测：包已装好、pkg-config 能查到
-        # 4.3/4.0，configure 仍报 WARNING: Disabled libx265_encoder）。
-        # 曾试过 --extra-ldflags=-lc++（configure 报 Unknown option）与
-        # --extra-libs=-lc++（只影响最终链接，探测阶段仍失败），都不行；
-        # 只有并进 pkg-config-flags 才作用在探测命令上。
-        PKGCONFIG_FLAGS="--pkg-config-flags=--static --pkg-config-flags=-lc++ --pkg-config-flags=-lc++abi"
+        PKGCONFIG_FLAGS="--pkg-config-flags=--static"
         ;;
     Linux)
         echo "工具链: gcc ($(cc --version | head -1))"
@@ -238,7 +232,6 @@ fi
     $X264_FLAGS \
     $NVENC_FLAGS \
     $SUB_FLAGS \
-    $EXTRA_LIBS_STATIC \
     --enable-decoder=bvc2,vvc,h264,hevc,aac,flac,mp3,ac3,eac3,opus,vorbis,pcm_s16le \
     --enable-encoder=aac${X264_ENCODERS}${X265_ENCODERS}${MP3LAME_ENCODERS}${NVENC_ENCODERS} \
     --enable-demuxer=mov,mpegts,hls,matroska,mp3,wav,flac,ogg \
