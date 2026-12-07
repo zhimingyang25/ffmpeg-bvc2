@@ -49,26 +49,26 @@ PKGCONFIG_FLAGS=""
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
         if command -v clang >/dev/null 2>&1; then
-            CC_FLAGS="--cc=clang --cxx=clang++"
+            # -stdlib=libc++ 必须同时出现在编译与链接两端：
+            # x265 / lame 是 C++ 库，FFmpeg 的 pkg-config 探测用的是 $CC（clang，
+            # 默认 -stdlib=libstdc++/none），拿不到 libc++ 的头与运行时，
+            # 探测就失败，configure 末尾静默 WARNING: Disabled libx265_encoder。
+            CC_FLAGS="--cc=clang --cxx=clang++ --extra-cflags=-stdlib=libc++ --extra-cxxflags=-stdlib=libc++"
             echo "工具链: clang ($(clang --version | head -1))"
         else
             echo "工具链: 未找到 clang，回退 gcc（与 jellyfin 官方不一致，仅作兜底）"
         fi
         # 单文件 exe：把 libc++ / libgcc / winpthread 全静态链进来。
-        STATIC_FLAGS="--enable-static --disable-shared --extra-ldflags=-static"
-        # x265 / lame 是 C++ 库。FFmpeg 对它们做的是「按 pkg-config 给的参数
-        # 真编真链」的探测，链不上 libc++ 就判成依赖不足并**静默禁用编码器**
-        # （实测：包已装好、pkg-config 能查到 4.3/4.0，configure 末尾仍报
-        #  WARNING: Disabled libx265_encoder）。
-        #
-        # 排除过的写法，供以后参考：
-        #   --extra-ldflags=-static -lc++   -> configure 报 Unknown option
-        #   --extra-libs=-lc++              -> 只作用于最终链接，探测仍失败
-        #   --pkg-config-flags=-lc++        -> 参数传给 pkgconf 本身，报
-        #                                      "pkgconf: unknown option -- lc++abi"
-        # 正确做法是 EXTRA_LIBS 环境变量：FFmpeg 会把它附加到每次链接探测，
-        # 但不经过 pkgconf 解析。
-        export EXTRA_LIBS="-lc++ -lc++abi"
+        # 链接端也要带 -stdlib=libc++，与上面的编译端配套。
+        # 注意每个 flag 必须各自一个选项：configure 把 `--extra-ldflags=X Y`
+        # 里的 Y 当成独立参数，会报 Unknown option "-stdlib=libc++"。
+        STATIC_FLAGS="--enable-static --disable-shared --extra-ldflags=-static --extra-ldflags=-stdlib=libc++"
+        # 排除过的写法（都失败，供以后参考）：
+        #   --extra-ldflags=-static -lc++ -lc++abi  -> Unknown option "-lc++"
+        #   --extra-libs=-lc++                      -> 只影响最终链接，探测仍失败
+        #   --pkg-config-flags=-lc++                -> 传给 pkgconf，报 unknown option
+        #   EXTRA_LIBS=-lc++ -lc++abi               -> 探测仍失败
+        # 有效的是让 $CC 自己带上 -stdlib=libc++（见上面的 CC_FLAGS）。
         # ⚠️ 必须带 --static：MSYS2 的 x264 同时有 .dll.a（动态导入库）和 .a。
         # 不带这个参数时 pkg-config 给出 -lx264 指向导入库，配上上面的 -static
         # 链接探测就会失败，configure 报 "ERROR: x264 not found using pkg-config"。
